@@ -84,7 +84,6 @@ class CameraManager(private val context: Context) {
     val isRecordingPaused: StateFlow<Boolean> = _isRecordingPaused.asStateFlow()
 
     private val timerHandler = Handler(Looper.getMainLooper())
-    private var pendingTimerStartRunnable: Runnable? = null
     private var accumulatedElapsedMs = 0L
     private var lastResumeUptimeMs = 0L
 
@@ -110,8 +109,6 @@ class CameraManager(private val context: Context) {
     }
 
     private fun pauseTimer() {
-        pendingTimerStartRunnable?.let { timerHandler.removeCallbacks(it) }
-        pendingTimerStartRunnable = null
         if (_isRecordingActive.value && !_isRecordingPaused.value) {
             val now = SystemClock.uptimeMillis()
             accumulatedElapsedMs += (now - lastResumeUptimeMs)
@@ -130,8 +127,6 @@ class CameraManager(private val context: Context) {
     }
 
     private fun stopTimer() {
-        pendingTimerStartRunnable?.let { timerHandler.removeCallbacks(it) }
-        pendingTimerStartRunnable = null
         _isRecordingActive.value = false
         _isRecordingPaused.value = false
         _recordingDurationSeconds.value = 0L
@@ -435,7 +430,7 @@ class CameraManager(private val context: Context) {
         recording = pendingRecording.start(cameraExecutor) { recordEvent ->
             when (recordEvent) {
                 is VideoRecordEvent.Start -> {
-                    Log.d(TAG, "Take #$takeIndex iniciado com sucesso (Camera Ready). Fôlego de 1s de configuração...")
+                    Log.d(TAG, "Take #$takeIndex started (Camera Ready)")
                     isFlippingDuringRecording = false
                     Handler(Looper.getMainLooper()).post {
                         onRecordingStateCallback?.invoke(true)
@@ -447,24 +442,15 @@ class CameraManager(private val context: Context) {
                         lastAudioEncoder = encoder
                         val sampleRate = usbHelper?.audioSampleRate ?: 48000
                         val micChannels = usbHelper?.audioChannels ?: currentChannels
-                        Log.i(TAG, "Iniciando AudioEncoder com vácuo de 1s para take #$takeIndex (rate=$sampleRate, channels=$micChannels)")
-                        encoder.start(audioFile, sampleRate, micChannels, startPaused = false, initialSilenceMs = 1000L)
+                        Log.i(TAG, "Starting AudioEncoder for take #$takeIndex (rate=$sampleRate, channels=$micChannels)")
+                        encoder.start(audioFile, sampleRate, micChannels, startPaused = false)
                     }
 
-                    // Fôlego de 1s para o contador de tempo antes de começar a rodar (tanto no início quanto no flip)
-                    pendingTimerStartRunnable?.let { timerHandler.removeCallbacks(it) }
-                    val timerDelayRunnable = Runnable {
-                        pendingTimerStartRunnable = null
-                        if (isSessionRecording) {
-                            if (takeIndex == 0) {
-                                startTimer()
-                            } else {
-                                resumeTimer()
-                            }
-                        }
+                    if (takeIndex == 0) {
+                        startTimer()
+                    } else {
+                        resumeTimer()
                     }
-                    pendingTimerStartRunnable = timerDelayRunnable
-                    timerHandler.postDelayed(timerDelayRunnable, 1000L)
                 }
                 is VideoRecordEvent.Finalize -> {
                     Log.d(TAG, "Take #$takeIndex finalizado (error: ${recordEvent.hasError()})")
