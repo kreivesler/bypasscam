@@ -7,6 +7,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.bypasscam.app.camera.CameraManager
+import com.bypasscam.app.diagnostics.DiagnosticReporter
 import com.bypasscam.app.ui.CameraScreen
 import com.bypasscam.app.usb.UsbHelper
 
@@ -52,7 +54,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+        // Keep the screen awake while the camera UI is active so Android does not stop CameraX recording.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
         cameraManager = CameraManager(this)
         usbHelper = UsbHelper(this)
         cameraManager.usbHelper = usbHelper
@@ -65,6 +69,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startApp() {
+        handleUsbAttachIntent(intent)
+        usbHelper.scanConnectedDevices()
         setContent {
             MaterialTheme {
                 Surface(
@@ -72,16 +78,45 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val isUsbMicConnected by usbHelper.isUsbMicConnected.collectAsState()
+                    val usbMicStatus by usbHelper.usbMicStatus.collectAsState()
                     val usbDeviceInfo by usbHelper.usbDeviceInfo.collectAsState()
                     val usbChannels by usbHelper.audioChannelsFlow.collectAsState()
                     CameraScreen(
                         cameraManager = cameraManager,
                         isUsbMicConnected = isUsbMicConnected,
+                        usbMicStatus = usbMicStatus,
                         usbChannels = usbChannels,
-                        usbDeviceInfo = usbDeviceInfo
+                        usbDeviceInfo = usbDeviceInfo,
+                        onReportClick = {
+                            DiagnosticReporter.sendReport(
+                                context = this@MainActivity,
+                                usbMicStatus = usbMicStatus,
+                                usbDeviceInfo = usbDeviceInfo,
+                                hardwareAuditText = usbHelper.hardwareAuditText
+                            )
+                        }
                     )
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (allPermissionsGranted()) {
+            usbHelper.scanConnectedDevices()
+        }
+    }
+
+    private fun handleUsbAttachIntent(intent: Intent?) {
+        if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            val device: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+            }
+            device?.let { usbHelper.handleUsbDeviceAttached(it) }
         }
     }
 
@@ -92,15 +127,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
-            val device: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
-            }
-            device?.let { usbHelper.handleUsbDeviceAttached(it) }
-        }
+        handleUsbAttachIntent(intent)
     }
 
     override fun onDestroy() {

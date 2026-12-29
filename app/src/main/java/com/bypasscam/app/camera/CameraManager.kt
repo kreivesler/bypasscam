@@ -129,7 +129,7 @@ class CameraManager(private val context: Context) {
                 .setTargetRotation(currentTargetRotation)
                 .build()
 
-            // VideoCapture configuration - Full HD (1080p) with mirror mode for front camera and target rotation
+            // VideoCapture configuration - Full HD (1080p) without mirroring and with dynamic target rotation
             val qualitySelector = QualitySelector.from(
                 Quality.FHD,
                 FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD)
@@ -142,7 +142,7 @@ class CameraManager(private val context: Context) {
 
             videoCapture = VideoCapture.Builder(recorder)
                 .setTargetRotation(currentTargetRotation)
-                .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
+                .setMirrorMode(MirrorMode.MIRROR_MODE_OFF)
                 .build()
 
             val targetSelector = if (isFrontCamera) {
