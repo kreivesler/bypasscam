@@ -15,23 +15,32 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.bypasscam.app.R
 import com.bypasscam.app.camera.CameraManager
+import com.bypasscam.app.diagnostics.DiagnosticReporter
+import com.bypasscam.app.usb.UsbMicStatus
 import java.util.Locale
 
 @Composable
 fun CameraScreen(
     cameraManager: CameraManager,
     isUsbMicConnected: Boolean,
+    usbMicStatus: UsbMicStatus = if (isUsbMicConnected) UsbMicStatus.CONNECTED else UsbMicStatus.DISCONNECTED,
     usbChannels: Int = 2,
-    usbDeviceInfo: String = ""
+    usbDeviceInfo: String = "",
+    onReportClick: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isRecording by remember { mutableStateOf(false) }
+    var showInfoDialog by remember { mutableStateOf(false) }
+    val appVersion = remember(context) { DiagnosticReporter.getAppVersionName(context) }
     val isProcessingVideo by cameraManager.isProcessingVideo.collectAsState()
     val isRecordingActive by cameraManager.isRecordingActive.collectAsState()
     val isRecordingPaused by cameraManager.isRecordingPaused.collectAsState()
@@ -67,37 +76,46 @@ fun CameraScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Top Status Bar: USB Connection Indicator
+        // Top Bar: discrete Info button on the left, Mic status indicator on the right
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(horizontal = 16.dp, vertical = 16.dp)
                 .align(Alignment.TopCenter),
-            horizontalArrangement = Arrangement.Center
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.Black.copy(alpha = 0.75f)
+            IconButton(
+                onClick = { showInfoDialog = true },
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(Color.Black.copy(alpha = 0.35f), CircleShape)
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = if (isUsbMicConnected) "USB Mic: Connected" else "USB Mic: Disconnected",
-                        color = if (isUsbMicConnected) Color(0xFF00E676) else Color.Red,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-                    if (isUsbMicConnected && usbDeviceInfo.isNotBlank()) {
-                        Text(
-                            text = usbDeviceInfo,
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 10.sp
-                        )
-                    }
-                }
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_info),
+                    contentDescription = "App information",
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
+
+            UsbMicStatusIndicator(
+                status = usbMicStatus,
+                deviceInfo = usbDeviceInfo
+            )
+        }
+
+        if (showInfoDialog) {
+            AppInfoDialog(
+                appVersion = appVersion,
+                usbMicStatus = usbMicStatus,
+                usbDeviceInfo = usbDeviceInfo,
+                onReportClick = {
+                    showInfoDialog = false
+                    onReportClick()
+                },
+                onDismiss = { showInfoDialog = false }
+            )
         }
 
         // Bottom Controls Container
