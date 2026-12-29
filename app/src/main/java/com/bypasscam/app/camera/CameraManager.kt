@@ -5,7 +5,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.view.OrientationEventListener
@@ -18,8 +17,6 @@ import androidx.camera.video.VideoCapture
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.bypasscam.app.usb.AudioEncoder
-import com.bypasscam.app.usb.MuxerHelper
-import com.bypasscam.app.usb.TransformerHelper
 import com.bypasscam.app.usb.UsbHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,66 +70,11 @@ class CameraManager(private val context: Context) {
     private val _isProcessingVideo = MutableStateFlow(false)
     val isProcessingVideo: StateFlow<Boolean> = _isProcessingVideo.asStateFlow()
 
-    // Recording timer state flows
-    private val _recordingDurationSeconds = MutableStateFlow(0L)
-    val recordingDurationSeconds: StateFlow<Long> = _recordingDurationSeconds.asStateFlow()
-
-    private val _isRecordingActive = MutableStateFlow(false)
-    val isRecordingActive: StateFlow<Boolean> = _isRecordingActive.asStateFlow()
-
-    private val _isRecordingPaused = MutableStateFlow(false)
-    val isRecordingPaused: StateFlow<Boolean> = _isRecordingPaused.asStateFlow()
-
-    private val timerHandler = Handler(Looper.getMainLooper())
-    private var accumulatedElapsedMs = 0L
-    private var lastResumeUptimeMs = 0L
-
-    private val timerRunnable = object : Runnable {
-        override fun run() {
-            if (_isRecordingActive.value && !_isRecordingPaused.value) {
-                val now = SystemClock.uptimeMillis()
-                val totalMs = accumulatedElapsedMs + (now - lastResumeUptimeMs)
-                _recordingDurationSeconds.value = totalMs / 1000L
-                timerHandler.postDelayed(this, 250L)
-            }
-        }
-    }
-
-    private fun startTimer() {
-        accumulatedElapsedMs = 0L
-        lastResumeUptimeMs = SystemClock.uptimeMillis()
-        _recordingDurationSeconds.value = 0L
-        _isRecordingActive.value = true
-        _isRecordingPaused.value = false
-        timerHandler.removeCallbacks(timerRunnable)
-        timerHandler.post(timerRunnable)
-    }
-
-    private fun pauseTimer() {
-        if (_isRecordingActive.value && !_isRecordingPaused.value) {
-            val now = SystemClock.uptimeMillis()
-            accumulatedElapsedMs += (now - lastResumeUptimeMs)
-            _isRecordingPaused.value = true
-            timerHandler.removeCallbacks(timerRunnable)
-        }
-    }
-
-    private fun resumeTimer() {
-        if (_isRecordingActive.value && _isRecordingPaused.value) {
-            lastResumeUptimeMs = SystemClock.uptimeMillis()
-            _isRecordingPaused.value = false
-            timerHandler.removeCallbacks(timerRunnable)
-            timerHandler.post(timerRunnable)
-        }
-    }
-
-    private fun stopTimer() {
-        _isRecordingActive.value = false
-        _isRecordingPaused.value = false
-        _recordingDurationSeconds.value = 0L
-        accumulatedElapsedMs = 0L
-        timerHandler.removeCallbacks(timerRunnable)
-    }
+    // Recording timer delegated to RecordingTimer
+    private val recordingTimer = RecordingTimer()
+    val recordingDurationSeconds: StateFlow<Long> = recordingTimer.durationSeconds
+    val isRecordingActive: StateFlow<Boolean> = recordingTimer.isActive
+    val isRecordingPaused: StateFlow<Boolean> = recordingTimer.isPaused
 
     // Orientation handling for both Portrait and Landscape
     private var orientationEventListener: OrientationEventListener? = null
@@ -260,7 +202,7 @@ class CameraManager(private val context: Context) {
         if (isSessionRecording) {
             Log.d(TAG, "Flip requested during active recording. Finalizing current take cleanly...")
             isFlippingDuringRecording = true
-            pauseTimer()
+            recordingTimer.pause()
 
             onSegmentFinalizedForFlip = {
                 Handler(Looper.getMainLooper()).post {
@@ -341,7 +283,7 @@ class CameraManager(private val context: Context) {
             isSessionRecording = false
             isFlippingDuringRecording = false
             _isProcessingVideo.value = true
-            stopTimer()
+            recordingTimer.stop()
             val activeRecording = recording
             if (activeRecording != null) {
                 activeRecording.stop()
@@ -447,9 +389,9 @@ class CameraManager(private val context: Context) {
                     }
 
                     if (takeIndex == 0) {
-                        startTimer()
+                        recordingTimer.start()
                     } else {
-                        resumeTimer()
+                        recordingTimer.resume()
                     }
                 }
                 is VideoRecordEvent.Finalize -> {
@@ -476,7 +418,7 @@ class CameraManager(private val context: Context) {
 
                     if (!isSessionRecording) {
                         // User pressed STOP: finalize complete video
-                        stopTimer()
+                        recordingTimer.stop()
                         Handler(Looper.getMainLooper()).post {
                             onRecordingStateCallback?.invoke(false)
                         }
@@ -502,190 +444,35 @@ class CameraManager(private val context: Context) {
     }
 
     /**
-     * Concatenates all recorded video takes and muxes with their audio into a single definitive video.
+     * Delegates take muxing, merging, MediaStore export, and cache cleanup to [SessionExporter].
      */
     private fun finalizeAndSaveSession() {
+        val takesSnapshot = recordedTakes.toList()
+        val mFile = tempMuxedFile
+        val cValues = pendingContentValues
+        val usingUsbMic = isUsingUsbMicDuringRecording
+        val encoderSnapshot = lastAudioEncoder
+        val auditText = usbHelper?.hardwareAuditText ?: ""
+
         Thread {
-            try {
-                val validTakes = recordedTakes.filter { it.videoFile.exists() && it.videoFile.length() > 0L }
-                val mFile = tempMuxedFile
-                val cValues = pendingContentValues
-
-                if (validTakes.isNotEmpty() && cValues != null) {
-                    val baseName = cValues.getAsString(MediaStore.MediaColumns.DISPLAY_NAME) ?: "BypassCam_${System.currentTimeMillis()}"
-
-                    var muxSuccess = false
-                    val intermediateFilesToClean = mutableListOf<File>()
-
-                    if (validTakes.size == 1) {
-                        val singleTake = validTakes[0]
-                        if (isUsingUsbMicDuringRecording && singleTake.audioFile != null && singleTake.audioFile.exists()) {
-                            muxSuccess = if (mFile != null) {
-                                MuxerHelper.muxVideoAndAudio(listOf(singleTake.videoFile), singleTake.audioFile, mFile)
-                            } else false
-                        } else {
-                            // Single take with internal mic: video is already complete with audio
-                            muxSuccess = true
-                        }
-                    } else {
-                        // Multi-take with flip:
-                        Log.d(TAG, "Processando ${validTakes.size} takes após flip de câmera...")
-                        val takesToMerge = mutableListOf<File>()
-
-                        if (isUsingUsbMicDuringRecording) {
-                            // Mux each take with its own audio track first (~50ms per take, zero transcoding, exact lip sync)
-                            for ((idx, take) in validTakes.withIndex()) {
-                                if (take.audioFile != null && take.audioFile.exists() && take.audioFile.length() > 0L) {
-                                    val muxedTake = File(context.cacheDir, "temp_take_${idx}_muxed.mp4")
-                                    if (muxedTake.exists()) muxedTake.delete()
-                                    val muxed = MuxerHelper.muxVideoAndAudio(listOf(take.videoFile), take.audioFile, muxedTake)
-                                    if (muxed && muxedTake.exists() && muxedTake.length() > 0L) {
-                                        takesToMerge.add(muxedTake)
-                                        intermediateFilesToClean.add(muxedTake)
-                                    } else {
-                                        takesToMerge.add(take.videoFile)
-                                    }
-                                } else {
-                                    takesToMerge.add(take.videoFile)
-                                }
-                            }
-                        } else {
-                            // Internal mic: each take already has its audio track embedded
-                            takesToMerge.addAll(validTakes.map { it.videoFile })
-                        }
-
-                        // Merge all takes with Media3 Transformer: normalizes rotations (front 270°, rear 90°)
-                        // without green screen/glitches, preserving the embedded audio track of each take
-                        muxSuccess = if (mFile != null && takesToMerge.isNotEmpty()) {
-                            TransformerHelper.mergeSegmentsWithAudioSync(
-                                context = context,
-                                videoFiles = takesToMerge,
-                                audioFile = null, // preserves the embedded audio in each take!
-                                outputFile = mFile
-                            )
-                        } else false
-                    }
-
-                    val fileToSave = if (muxSuccess && mFile != null && mFile.exists() && mFile.length() > 0L) {
-                        mFile
-                    } else if (validTakes.size == 1 && !isUsingUsbMicDuringRecording) {
-                        validTakes[0].videoFile
-                    } else {
-                        Log.w(TAG, "Muxing was not successful or produced empty file. Falling back to first video segment.")
-                        validTakes[0].videoFile
-                    }
-
-                    var videoSavedSuccessfully = false
-                    try {
-                        val finalUri = context.contentResolver.insert(
-                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                            cValues
-                        )
-                        if (finalUri != null) {
-                            context.contentResolver.openOutputStream(finalUri)?.use { out ->
-                                fileToSave.inputStream().use { input ->
-                                    input.copyTo(out)
-                                }
-                            }
-                            videoSavedSuccessfully = true
-                            Log.d(TAG, "Video with ${validTakes.size} takes successfully saved to MediaStore: $finalUri")
-                        } else {
-                            Log.e(TAG, "Could not insert final video record into MediaStore.")
-                        }
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to copy video file to MediaStore", e)
-                    }
-
-                    // 2. Save standalone audio file separately in Movies/BypassCam if USB mic was used
-                    val primaryAudioFile = validTakes.firstOrNull { it.audioFile != null && it.audioFile.exists() }?.audioFile
-                    if (isUsingUsbMicDuringRecording && primaryAudioFile != null) {
-                        try {
-                            val audioValues = ContentValues().apply {
-                                put(MediaStore.MediaColumns.DISPLAY_NAME, "${baseName}_audio.mp4")
-                                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-                                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/BypassCam")
-                            }
-                            val audioUri = context.contentResolver.insert(
-                                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                                audioValues
-                            )
-                            if (audioUri != null) {
-                                context.contentResolver.openOutputStream(audioUri)?.use { out ->
-                                    primaryAudioFile.inputStream().use { input ->
-                                        input.copyTo(out)
-                                    }
-                                }
-                                Log.d(TAG, "Standalone audio file saved: $audioUri")
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Failed to save standalone audio file", e)
-                        }
-                    }
-
-                    // 3. Audio observation report .txt generation
-                    val activeEncoder = lastAudioEncoder
-                    val isAudioReceived = activeEncoder?.isAudioArriving == true && (activeEncoder.totalBytesRead) > 0L
-                    if (isUsingUsbMicDuringRecording && activeEncoder != null) {
-                        try {
-                            val audit = usbHelper?.hardwareAuditText ?: ""
-                            val jniStatus = try {
-                                com.bypasscam.app.usb.BypassAudioJni.getDriverStatus()
-                            } catch (e: Throwable) {
-                                "Error reading JNI status: ${e.message}"
-                            }
-                            val logContent = activeEncoder.generateObservationReport(audit, jniStatus)
-
-                            val logValues = ContentValues().apply {
-                                put(MediaStore.MediaColumns.DISPLAY_NAME, "${baseName}_audio_log.txt")
-                                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/BypassCam")
-                            }
-                            val logUri = context.contentResolver.insert(
-                                MediaStore.Files.getContentUri("external"),
-                                logValues
-                            )
-                            if (logUri != null) {
-                                context.contentResolver.openOutputStream(logUri)?.use { out ->
-                                    out.write(logContent.toByteArray(Charsets.UTF_8))
-                                }
-                                Log.d(TAG, "Audio observation diagnostic log saved: $logUri")
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Failed to save audio observation log", e)
-                        }
-                    }
-
-                    // User notification Toast
-                    ContextCompat.getMainExecutor(context).execute {
-                        val feedbackMsg = if (videoSavedSuccessfully) {
-                            "Video saved to Movies/BypassCam"
-                        } else {
-                            "Failed to save video to gallery"
-                        }
-                        Toast.makeText(context, feedbackMsg, Toast.LENGTH_SHORT).show()
-                    }
-
-                    // Cleanup temporary files
-                    if (videoSavedSuccessfully) {
-                        validTakes.forEach { take ->
-                            take.videoFile.delete()
-                            take.audioFile?.delete()
-                        }
-                        intermediateFilesToClean.forEach { it.delete() }
-                        mFile?.delete()
-                        recordedTakes.clear()
-                        Log.d(TAG, "Temporary cache files cleaned up after successful definitive save")
-                    }
+            SessionExporter.exportSession(
+                context = context,
+                takes = takesSnapshot,
+                muxedFile = mFile,
+                contentValues = cValues,
+                isUsingUsbMic = usingUsbMic,
+                activeEncoder = encoderSnapshot,
+                hardwareAuditText = auditText
+            ) { videoSavedSuccessfully ->
+                if (videoSavedSuccessfully) {
+                    recordedTakes.clear()
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error in finalizeAndSaveSession", e)
-            } finally {
                 _isProcessingVideo.value = false
             }
         }.start()
     }
 
-    fun shutdown() {
+        fun shutdown() {
         orientationEventListener?.disable()
         cameraExecutor.shutdown()
     }
