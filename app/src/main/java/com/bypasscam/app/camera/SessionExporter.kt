@@ -19,7 +19,7 @@ import java.io.File
 object SessionExporter {
 
     private const val TAG = "SessionExporter"
-    private const val OUTPUT_RELATIVE_PATH = "Movies/BypassCam"
+    private const val OUTPUT_RELATIVE_PATH = "Movies/Camera Vox"
 
     fun exportSession(
         context: Context,
@@ -39,7 +39,7 @@ object SessionExporter {
             }
 
             val baseName = contentValues.getAsString(MediaStore.MediaColumns.DISPLAY_NAME)
-                ?: "BypassCam_${System.currentTimeMillis()}"
+                ?: "CameraVox_${System.currentTimeMillis()}"
             val intermediateFiles = mutableListOf<File>()
 
             val muxSuccess = mergeTakes(

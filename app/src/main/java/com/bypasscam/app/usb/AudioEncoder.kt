@@ -361,7 +361,7 @@ class AudioEncoder {
 
         return buildString {
             appendLine("==================================================")
-            appendLine("       BYPASSCAM USB AUDIO RECORDING REPORT       ")
+            appendLine("       CAMERA VOX USB AUDIO RECORDING REPORT       ")
             appendLine("==================================================")
             appendLine("Audio Arriving State (audio chegando): $isAudioArriving")
             appendLine("Recording Started:         $startDateStr")

@@ -236,7 +236,7 @@ class CameraManager(private val context: Context) {
     }
 
     /**
-     * Captures a still photo and saves it to MediaStore (Pictures/BypassCam).
+     * Captures a still photo and saves it to MediaStore (Pictures/Camera Vox).
      */
     fun takePhoto() {
         val imageCapture = imageCapture ?: run {
@@ -251,7 +251,7 @@ class CameraManager(private val context: Context) {
         val contentValues = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/BypassCam")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Camera Vox")
         }
 
         val outputOptions = ImageCapture.OutputFileOptions
@@ -269,7 +269,7 @@ class CameraManager(private val context: Context) {
                 }
 
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    val msg = "Photo saved to Pictures/BypassCam"
+                    val msg = "Photo saved to Pictures/Camera Vox"
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     Log.d(TAG, "Photo capture succeeded: ${output.savedUri}")
                 }
@@ -314,7 +314,7 @@ class CameraManager(private val context: Context) {
         val contentValues = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/BypassCam")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Camera Vox")
         }
 
         isSessionRecording = true
