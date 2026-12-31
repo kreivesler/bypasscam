@@ -25,7 +25,7 @@ object DiagnosticReporter {
 
     private const val TAG = "DiagnosticReporter"
     const val SUPPORT_EMAIL = "contact@kreive.com.br"
-    const val API_ENDPOINT: String? = null
+    val API_ENDPOINT: String? = null
 
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 10_000
