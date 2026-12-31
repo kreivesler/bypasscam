@@ -149,17 +149,25 @@ object MuxerHelper {
                 }
             }
 
-            // 4. Write Audio samples
+            // 4. Write Audio samples clamped to the video track duration so audio never outruns video
+            val maxAudioPtsUs = currentPtsOffsetUs
             if (audioTrackIndex != -1) {
                 var audioSampleCount = 0
+                var clampedCount = 0
                 while (true) {
                     bufferInfo.offset = 0
                     bufferInfo.size = audioExtractor.readSampleData(buffer, 0)
                     if (bufferInfo.size < 0) {
-                        Log.d(TAG, "Finished reading audio samples: $audioSampleCount samples written.")
+                        Log.d(TAG, "Finished reading audio samples: $audioSampleCount written, $clampedCount trimmed past video end (${maxAudioPtsUs / 1000}ms).")
                         break
                     }
-                    bufferInfo.presentationTimeUs = audioExtractor.sampleTime
+                    val sampleTimeUs = audioExtractor.sampleTime
+                    if (maxAudioPtsUs > 0L && sampleTimeUs > maxAudioPtsUs) {
+                        clampedCount++
+                        audioExtractor.advance()
+                        continue
+                    }
+                    bufferInfo.presentationTimeUs = sampleTimeUs
                     bufferInfo.flags = audioExtractor.sampleFlags
                     muxer.writeSampleData(audioTrackIndex, buffer, bufferInfo)
                     audioSampleCount++
