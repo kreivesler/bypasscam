@@ -52,7 +52,7 @@ object DiagnosticReporter {
         }
 
         return buildString {
-            appendLine("ByPassCam Diagnostic Report")
+            appendLine("Camera Vox Diagnostic Report")
             appendLine("App Version: ${getAppVersionName(context)}")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
@@ -95,7 +95,7 @@ object DiagnosticReporter {
             var success = false
             try {
                 val payload = JSONObject().apply {
-                    put("app", "ByPassCam")
+                    put("app", "Camera Vox")
                     put("version", getAppVersionName(context))
                     put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
                     put("androidSdk", Build.VERSION.SDK_INT)
@@ -137,7 +137,7 @@ object DiagnosticReporter {
             val intent = Intent(Intent.ACTION_SENDTO).apply {
                 data = Uri.parse("mailto:$SUPPORT_EMAIL")
                 putExtra(Intent.EXTRA_EMAIL, arrayOf(SUPPORT_EMAIL))
-                putExtra(Intent.EXTRA_SUBJECT, "ByPassCam Diagnostic Report")
+                putExtra(Intent.EXTRA_SUBJECT, "Camera Vox Diagnostic Report")
                 putExtra(Intent.EXTRA_TEXT, reportText)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }

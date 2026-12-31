@@ -146,7 +146,7 @@ fun AppInfoDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "ByPassCam",
+                    text = "Camera Vox",
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp
