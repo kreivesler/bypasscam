@@ -132,6 +132,7 @@ class AudioEncoder {
                 val bufferInfo = MediaCodec.BufferInfo()
                 val pcmBuffer = ByteArray(2048)
                 val stereoBuffer = ByteArray(4096)
+                val fadeInTotalFrames = (sampleRate * INITIAL_FADE_IN_MS) / 1000L
                 var lastObservationLogTime = System.currentTimeMillis()
 
                 // Discard stale PCM samples buffered before video recording started (non-blocking)
@@ -197,6 +198,10 @@ class AudioEncoder {
                         }
 
                         if (frameCount > 0) {
+                            // Smooth out USB mic wake-up DC pop/click without adding any silence gap.
+                            if (totalAudioFramesEncoded < fadeInTotalFrames) {
+                                applyInitialFadeIn(bufferToQueue, frameCount, totalAudioFramesEncoded, fadeInTotalFrames)
+                            }
                             val inputBufferIndex = codec.dequeueInputBuffer(10000)
                             if (inputBufferIndex >= 0) {
                                 val inputBuffer = codec.getInputBuffer(inputBufferIndex)
@@ -257,6 +262,31 @@ class AudioEncoder {
             }
         }
         encoderThread?.start()
+    }
+
+    private fun applyInitialFadeIn(
+        stereoPcm: ByteArray,
+        frameCount: Int,
+        encodedFramesSoFar: Long,
+        fadeInTotalFrames: Long
+    ) {
+        if (fadeInTotalFrames <= 0L) return
+        for (frame in 0 until frameCount) {
+            val globalFrame = encodedFramesSoFar + frame
+            if (globalFrame >= fadeInTotalFrames) break
+            val gain = globalFrame.toFloat() / fadeInTotalFrames.toFloat()
+            val base = frame * 4
+
+            val left = ((stereoPcm[base + 1].toInt() shl 8) or (stereoPcm[base].toInt() and 0xFF)).toShort()
+            val scaledLeft = (left * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            stereoPcm[base] = (scaledLeft and 0xFF).toByte()
+            stereoPcm[base + 1] = ((scaledLeft shr 8) and 0xFF).toByte()
+
+            val right = ((stereoPcm[base + 3].toInt() shl 8) or (stereoPcm[base + 2].toInt() and 0xFF)).toShort()
+            val scaledRight = (right * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            stereoPcm[base + 2] = (scaledRight and 0xFF).toByte()
+            stereoPcm[base + 3] = ((scaledRight shr 8) and 0xFF).toByte()
+        }
     }
 
     private fun drainEncoder(codec: MediaCodec, bufferInfo: MediaCodec.BufferInfo, endOfStream: Boolean) {
@@ -397,5 +427,9 @@ class AudioEncoder {
         mediaMuxer = null
         audioTrackIndex = -1
         muxerStarted = false
+    }
+
+    private companion object {
+        private const val INITIAL_FADE_IN_MS = 80L
     }
 }
