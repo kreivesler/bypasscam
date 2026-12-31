@@ -2,6 +2,8 @@ package com.bypasscam.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
@@ -45,6 +48,12 @@ fun CameraScreen(
     val isRecordingActive by cameraManager.isRecordingActive.collectAsState()
     val isRecordingPaused by cameraManager.isRecordingPaused.collectAsState()
     val recordingDurationSeconds by cameraManager.recordingDurationSeconds.collectAsState()
+    val uiRotationTarget by cameraManager.uiRotationDegrees.collectAsState()
+    val uiRotation by animateFloatAsState(
+        targetValue = uiRotationTarget,
+        animationSpec = tween(durationMillis = 250),
+        label = "uiControlRotation"
+    )
 
     val formattedDuration = remember(recordingDurationSeconds) {
         val minutes = recordingDurationSeconds / 60
@@ -95,13 +104,16 @@ fun CameraScreen(
                     painter = painterResource(id = R.drawable.ic_info),
                     contentDescription = "App information",
                     tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = uiRotation }
                 )
             }
 
             UsbMicStatusIndicator(
                 status = usbMicStatus,
-                deviceInfo = usbDeviceInfo
+                deviceInfo = usbDeviceInfo,
+                modifier = Modifier.graphicsLayer { rotationZ = uiRotation }
             )
         }
 
@@ -135,7 +147,9 @@ fun CameraScreen(
                         1.dp,
                         if (isRecordingPaused) Color(0xFFFFB300) else Color.Red.copy(alpha = 0.75f)
                     ),
-                    modifier = Modifier.padding(bottom = 16.dp)
+                    modifier = Modifier
+                        .padding(bottom = 16.dp)
+                        .graphicsLayer { rotationZ = uiRotation }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -174,7 +188,9 @@ fun CameraScreen(
                     },
                     enabled = !isProcessingVideo && !isRecordingPaused,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.4f)),
-                    modifier = Modifier.border(width = 2.dp, color = Color.White, shape = RoundedCornerShape(8.dp)),
+                    modifier = Modifier
+                        .graphicsLayer { rotationZ = uiRotation }
+                        .border(width = 2.dp, color = Color.White, shape = RoundedCornerShape(8.dp)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text("Flip", color = Color.White)

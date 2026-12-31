@@ -157,7 +157,7 @@ fun AppInfoDialog(
                     fontSize = 12.sp
                 )
                 Text(
-                    text = "USB Audio Class bypass recorder for Android devices that restrict external USB microphones. Built with a user-space Rust driver and Media3.",
+                    text = "Record videos with clear audio from your external USB microphone, even on phones that restrict it by default.",
                     color = Color.White.copy(alpha = 0.88f),
                     fontSize = 13.sp,
                     lineHeight = 18.sp
