@@ -79,6 +79,8 @@ class CameraManager(private val context: Context) {
     // Orientation handling for both Portrait and Landscape
     private var orientationEventListener: OrientationEventListener? = null
     private var currentTargetRotation: Int = Surface.ROTATION_0
+    private val _uiRotationDegrees = MutableStateFlow(0f)
+    val uiRotationDegrees: StateFlow<Float> = _uiRotationDegrees.asStateFlow()
 
     init {
         orientationEventListener = object : OrientationEventListener(context) {
@@ -92,6 +94,12 @@ class CameraManager(private val context: Context) {
                 }
                 if (newRotation != currentTargetRotation) {
                     currentTargetRotation = newRotation
+                    _uiRotationDegrees.value = when (newRotation) {
+                        Surface.ROTATION_90 -> 90f
+                        Surface.ROTATION_270 -> -90f
+                        Surface.ROTATION_180 -> 180f
+                        else -> 0f
+                    }
                     imageCapture?.targetRotation = newRotation
                     // Update video target rotation only between segments or when idle
                     if (!isSessionRecording || isFlippingDuringRecording) {
@@ -203,6 +211,8 @@ class CameraManager(private val context: Context) {
             Log.d(TAG, "Flip requested during active recording. Finalizing current take cleanly...")
             isFlippingDuringRecording = true
             recordingTimer.pause()
+            currentAudioEncoder?.stop()
+            currentAudioEncoder = null
 
             onSegmentFinalizedForFlip = {
                 Handler(Looper.getMainLooper()).post {
@@ -284,13 +294,13 @@ class CameraManager(private val context: Context) {
             isFlippingDuringRecording = false
             _isProcessingVideo.value = true
             recordingTimer.stop()
+            currentAudioEncoder?.stop()
+            currentAudioEncoder = null
             val activeRecording = recording
             if (activeRecording != null) {
                 activeRecording.stop()
                 recording = null
             } else {
-                currentAudioEncoder?.stop()
-                currentAudioEncoder = null
                 usbHelper?.stopMicStreaming()
                 finalizeAndSaveSession()
             }
